@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Data Sena — Análise Estatística da Mega Sena</title>
+  <meta name="description" content="Dashboard de análise estatística dos resultados da Mega Sena. Frequência de dezenas, pares mais frequentes, gerador de jogos e insights baseados em dados reais.">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <link rel="apple-touch-icon" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+
+  <!-- Progress bar -->
+  <div id="progress-container">
+    <div id="progress-bar"></div>
+  </div>
+  <div id="loading-status">Iniciando…</div>
+
+  <!-- Error message -->
+  <div id="error-message">
+    <h2>Falha ao carregar dados</h2>
+    <p id="error-text">Não foi possível acessar a API da Caixa. Verifique sua conexão com a internet ou tente novamente mais tarde.</p>
+    <button onclick="location.reload()">Tentar Novamente</button>
+  </div>
+
+  <!-- Main App -->
+  <div id="app">
+
+    <!-- Hero -->
+    <section class="hero" id="hero">
+      <div class="hero-left">
+        <span class="hero-label">Último Concurso</span>
+        <span class="hero-concurso" id="hero-concurso">—</span>
+        <span class="hero-date" id="hero-date">—</span>
+      </div>
+      <div class="hero-balls" id="hero-balls"></div>
+      <div class="hero-right">
+        <span class="hero-badge normal" id="hero-badge">—</span>
+        <span class="hero-prize" id="hero-prize">—</span>
+        <span class="hero-prize-label" id="hero-prize-label">Prêmio estimado próximo concurso</span>
+      </div>
+    </section>
+
+    <!-- KPI Row -->
+    <section class="kpi-row" id="kpi-row">
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-total">—</div>
+        <div class="kpi-label">Total de Sorteios</div>
+      </div>
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-hot">—</div>
+        <div class="kpi-label">Número Mais Quente</div>
+      </div>
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-cold">—</div>
+        <div class="kpi-label">Número Mais Frio</div>
+      </div>
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-avg-sum">—</div>
+        <div class="kpi-label">Soma Média</div>
+      </div>
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-accum">—</div>
+        <div class="kpi-label">Taxa de Acúmulo</div>
+      </div>
+      <div class="kpi-chip">
+        <div class="kpi-value" id="kpi-range">—</div>
+        <div class="kpi-label">Intervalo de Concursos</div>
+      </div>
+    </section>
+
+    <!-- Tabs -->
+    <nav class="tabs-container">
+      <div class="segmented-control" id="seg-control">
+        <button class="seg-btn active" data-tab="frequency">Frequência</button>
+        <button class="seg-btn" data-tab="decades">Décadas</button>
+        <button class="seg-btn" data-tab="pairs">Pares</button>
+        <button class="seg-btn" data-tab="generator">Gerador</button>
+        <button class="seg-btn" data-tab="history">Histórico</button>
+        <button class="seg-btn" data-tab="insights">Insights</button>
+      </div>
+    </nav>
+
+    <!-- FREQUENCY TAB -->
+    <div class="tab-panel active" id="tab-frequency">
+      <div class="card">
+        <h2 class="card-title">Mapa de Frequência</h2>
+        <p class="card-subtitle">Cada célula mostra a dezena e quantas vezes foi sorteada. Cores indicam frequência relativa.</p>
+        <div class="freq-grid" id="freq-grid"></div>
+      </div>
+      <div class="chart-row">
+        <div class="chart-wrapper">
+          <h3>🔥 Top 20 — Mais Quentes</h3>
+          <canvas id="chart-hot"></canvas>
+        </div>
+        <div class="chart-wrapper">
+          <h3>❄️ Top 20 — Mais Frias</h3>
+          <canvas id="chart-cold"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- DECADES TAB -->
+    <div class="tab-panel" id="tab-decades">
+      <div class="decade-chart-container">
+        <div class="card">
+          <h2 class="card-title">Distribuição por Faixa</h2>
+          <canvas id="chart-decades"></canvas>
+        </div>
+        <div class="card">
+          <h2 class="card-title">Par / Ímpar por Sorteio</h2>
+          <canvas id="chart-parity"></canvas>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <h2 class="card-title">Soma por Sorteio vs. Média Móvel</h2>
+        <canvas id="chart-sum-line"></canvas>
+      </div>
+    </div>
+
+    <!-- PAIRS TAB -->
+    <div class="tab-panel" id="tab-pairs">
+      <div class="card">
+        <h2 class="card-title">Top 30 Pares Mais Frequentes</h2>
+        <p class="card-subtitle">Combinações de duas dezenas que mais aparecem juntas nos sorteios analisados.</p>
+        <div class="pairs-grid" id="pairs-grid"></div>
+      </div>
+      <div class="card">
+        <h2 class="card-title">Top 15 Trios Mais Frequentes</h2>
+        <p class="card-subtitle">Combinações de três dezenas que mais aparecem juntas.</p>
+        <div class="pairs-grid" id="trios-grid"></div>
+      </div>
+    </div>
+
+    <!-- GENERATOR TAB -->
+    <div class="tab-panel" id="tab-generator">
+      <div class="gen-btn-container">
+        <button class="gen-btn" id="gen-all-btn">Gerar Todas as Sugestões</button>
+      </div>
+      <div class="gen-grid" id="gen-grid"></div>
+    </div>
+
+    <!-- HISTORY TAB -->
+    <div class="tab-panel" id="tab-history">
+      <div class="card">
+        <h2 class="card-title">Últimos 50 Sorteios</h2>
+        <div class="history-table-wrapper">
+          <table class="history-table" id="history-table">
+            <thead>
+              <tr>
+                <th>Concurso</th>
+                <th>Data</th>
+                <th>Dezenas</th>
+                <th>Soma</th>
+                <th>Pares</th>
+                <th>Ímpares</th>
+              </tr>
+            </thead>
+            <tbody id="history-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- INSIGHTS TAB -->
+    <div class="tab-panel" id="tab-insights">
+      <div class="insights-grid" id="insights-grid"></div>
+    </div>
+
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
