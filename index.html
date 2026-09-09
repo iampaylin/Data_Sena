@@ -1,176 +1,336 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
+
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Data Sena — Análise Estatística da Mega Sena</title>
-  <meta name="description" content="Dashboard de análise estatística dos resultados da Mega Sena. Frequência de dezenas, pares mais frequentes, gerador de jogos e insights baseados em dados reais.">
+  <title>Data Sena — Gerador & Análise Mega-Sena</title>
+  <meta name="description"
+    content="Gerador inteligente e conferência de jogos da Mega-Sena baseado em probabilidade real e backtest da Caixa.">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
+
 <body>
 
-  <!-- Progress bar -->
+  <!-- Loading Bar -->
   <div id="progress-container">
     <div id="progress-bar"></div>
   </div>
-  <div id="loading-status">Iniciando…</div>
+  <div id="loading-status">Carregando dados da Caixa…</div>
 
-  <!-- Error message -->
+  <!-- Toast -->
+  <div id="toast" class="toast" role="alert"></div>
+
+  <!-- Error Message -->
   <div id="error-message">
-    <h2>Falha ao carregar dados</h2>
-    <p id="error-text">Não foi possível acessar a API da Caixa. Verifique sua conexão com a internet ou tente novamente mais tarde.</p>
-    <button onclick="location.reload()">Tentar Novamente</button>
+    <h2>FALHA NA CONEXÃO</h2>
+    <p id="error-text">Não foi possível sincronizar com a Caixa.</p>
+    <button onclick="location.reload()" class="btn-primary">TENTAR NOVAMENTE</button>
   </div>
 
-  <!-- Main App -->
+  <!-- Main Container -->
   <div id="app">
 
-    <!-- Hero -->
-    <section class="hero" id="hero">
-      <div class="hero-left">
-        <span class="hero-label">Último Concurso</span>
-        <span class="hero-concurso" id="hero-concurso">—</span>
-        <span class="hero-date" id="hero-date">—</span>
+    <!-- Header Compacto & Limpo -->
+    <header class="app-header">
+      <div class="header-brand">
+        <div class="brand-badge">OFICIAL CAIXA</div>
+        <h1 class="brand-title">DATA SENA</h1>
       </div>
-      <div class="hero-balls" id="hero-balls"></div>
-      <div class="hero-right">
-        <span class="hero-badge normal" id="hero-badge">—</span>
-        <span class="hero-prize" id="hero-prize">—</span>
-        <span class="hero-prize-label" id="hero-prize-label">Prêmio estimado próximo concurso</span>
-      </div>
-    </section>
 
-    <!-- KPI Row -->
-    <section class="kpi-row" id="kpi-row">
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-total">—</div>
-        <div class="kpi-label">Total de Sorteios</div>
+      <!-- Placar do Último Concurso em 1 Linha -->
+      <div class="header-last-draw">
+        <div class="last-draw-meta">
+          <span class="meta-label">ÚLTIMO SORTEIO:</span>
+          <span class="meta-concurso" id="hero-concurso">—</span>
+          <span class="meta-date" id="hero-date">—</span>
+        </div>
+        <div class="header-balls" id="hero-balls"></div>
       </div>
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-hot">—</div>
-        <div class="kpi-label">Número Mais Quente</div>
-      </div>
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-cold">—</div>
-        <div class="kpi-label">Número Mais Frio</div>
-      </div>
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-avg-sum">—</div>
-        <div class="kpi-label">Soma Média</div>
-      </div>
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-accum">—</div>
-        <div class="kpi-label">Taxa de Acúmulo</div>
-      </div>
-      <div class="kpi-chip">
-        <div class="kpi-value" id="kpi-range">—</div>
-        <div class="kpi-label">Intervalo de Concursos</div>
-      </div>
-    </section>
 
-    <!-- Tabs -->
-    <nav class="tabs-container">
-      <div class="segmented-control" id="seg-control">
-        <button class="seg-btn active" data-tab="frequency">Frequência</button>
-        <button class="seg-btn" data-tab="decades">Décadas</button>
-        <button class="seg-btn" data-tab="pairs">Pares</button>
-        <button class="seg-btn" data-tab="generator">Gerador</button>
-        <button class="seg-btn" data-tab="history">Histórico</button>
-        <button class="seg-btn" data-tab="insights">Insights</button>
+      <div class="header-prize" id="hero-prize-box">
+        <span class="prize-badge" id="hero-badge">—</span>
+        <span class="prize-value" id="hero-prize">—</span>
       </div>
+    </header>
+
+    <!-- Navegação Direta (3 Abas Principais) -->
+    <nav class="main-tabs">
+      <button class="tab-btn active" data-tab="generator">🎯 GERAR JOGO</button>
+      <button class="tab-btn" data-tab="my-bets">📝 MINHAS APOSTAS <span class="tab-badge"
+          id="bets-count-badge">0</span></button>
+      <button class="tab-btn" data-tab="stats">📊 VOLANTE & ESTATÍSTICAS</button>
     </nav>
 
-    <!-- FREQUENCY TAB -->
-    <div class="tab-panel active" id="tab-frequency">
-      <div class="card">
-        <h2 class="card-title">Mapa de Frequência</h2>
-        <p class="card-subtitle">Cada célula mostra a dezena e quantas vezes foi sorteada. Cores indicam frequência relativa.</p>
-        <div class="freq-grid" id="freq-grid"></div>
-      </div>
-      <div class="chart-row">
-        <div class="chart-wrapper">
-          <h3>🔥 Top 20 — Mais Quentes</h3>
-          <canvas id="chart-hot"></canvas>
-        </div>
-        <div class="chart-wrapper">
-          <h3>❄️ Top 20 — Mais Frias</h3>
-          <canvas id="chart-cold"></canvas>
-        </div>
-      </div>
-    </div>
+    <!-- ── ABA 1: GERADOR INTUITIVO & DIRETO AO PONTO ── -->
+    <main class="tab-panel active" id="tab-generator">
 
-    <!-- DECADES TAB -->
-    <div class="tab-panel" id="tab-decades">
-      <div class="decade-chart-container">
-        <div class="card">
-          <h2 class="card-title">Distribuição por Faixa</h2>
-          <canvas id="chart-decades"></canvas>
+      <!-- Card Principal de Aposta em Destaque -->
+      <div class="focus-hero-card">
+        <div class="card-tag" id="main-strategy-tag">★ ESTRATÉGIA RECOMENDADA (#1 NO BACKTEST)</div>
+
+        <!-- Seletor Rápido de Estratégia -->
+        <div class="strategy-selector-bar">
+          <label for="strategy-select">Estratégia:</label>
+          <select id="strategy-select" class="strategy-dropdown">
+            <option value="balanceado">⚖️ Balanceado Estatístico (Recomendado)</option>
+            <option value="anti_popular">🛡️ Anti-Popular (Teoria dos Jogos)</option>
+            <option value="distribuicao">📊 Distribuição Histórica Caixa</option>
+            <option value="quente_frio">🔥 Quente e Frio Controlado</option>
+            <option value="soma_alvo">📐 Soma Alvo (~183)</option>
+            <option value="pares">🔗 Pares Mais Frequentes</option>
+          </select>
         </div>
-        <div class="card">
-          <h2 class="card-title">Par / Ímpar por Sorteio</h2>
-          <canvas id="chart-parity"></canvas>
+
+        <p class="strategy-explanation" id="strategy-explanation">
+          Combina dezenas quentes e neutras calibradas para paridade 3P/3I e soma P20–P80.
+        </p>
+
+        <!-- As 6 Dezenas Geradas em Destaque -->
+        <div class="featured-balls-container" id="featured-balls"></div>
+
+        <!-- Estatísticas da Aposta Gerada -->
+        <div class="bet-meta-strip">
+          <span class="bet-meta-item">Soma: <strong id="bet-sum-val">—</strong></span>
+          <span class="bet-meta-item">Paridade: <strong id="bet-parity-val">—</strong></span>
+          <span class="bet-meta-item">Acertos Médios: <strong id="bet-avg-hits-val"
+              style="color:var(--c-loterias);">—</strong></span>
+        </div>
+
+        <!-- Ações Principais Grandes e Claras -->
+        <div class="featured-actions">
+          <button class="btn-main-generate" id="btn-generate-main">
+            🎲 GERAR NOVO JOGO
+          </button>
+          <button class="btn-main-save" id="btn-save-main">
+            💾 SALVAR EM MINHAS APOSTAS
+          </button>
         </div>
       </div>
-      <div class="card" style="margin-top:16px">
-        <h2 class="card-title">Soma por Sorteio vs. Média Móvel</h2>
-        <canvas id="chart-sum-line"></canvas>
-      </div>
-    </div>
 
-    <!-- PAIRS TAB -->
-    <div class="tab-panel" id="tab-pairs">
-      <div class="card">
-        <h2 class="card-title">Top 30 Pares Mais Frequentes</h2>
-        <p class="card-subtitle">Combinações de duas dezenas que mais aparecem juntas nos sorteios analisados.</p>
-        <div class="pairs-grid" id="pairs-grid"></div>
-      </div>
-      <div class="card">
-        <h2 class="card-title">Top 15 Trios Mais Frequentes</h2>
-        <p class="card-subtitle">Combinações de três dezenas que mais aparecem juntas.</p>
-        <div class="pairs-grid" id="trios-grid"></div>
-      </div>
-    </div>
+      <!-- Comparativo / Ranking Rápido de Confiança (Secundário) -->
+      <div class="clean-section">
+        <div class="section-head">
+          <h2 class="section-title">AUDITORIA E BACKTEST DAS ESTRATÉGIAS</h2>
+          <div class="backtest-selector-inline">
+            <span>Janela:</span>
+            <select id="backtest-n-select" class="select-inline">
+              <option value="20">20 jogos</option>
+              <option value="50" selected>50 jogos (Padrão)</option>
+              <option value="100">100 jogos</option>
+              <option value="200">200 jogos</option>
+            </select>
+          </div>
+        </div>
 
-    <!-- GENERATOR TAB -->
-    <div class="tab-panel" id="tab-generator">
-      <div class="gen-btn-container">
-        <button class="gen-btn" id="gen-all-btn">Gerar Todas as Sugestões</button>
-      </div>
-      <div class="gen-grid" id="gen-grid"></div>
-    </div>
-
-    <!-- HISTORY TAB -->
-    <div class="tab-panel" id="tab-history">
-      <div class="card">
-        <h2 class="card-title">Últimos 50 Sorteios</h2>
-        <div class="history-table-wrapper">
-          <table class="history-table" id="history-table">
+        <div class="ranking-mini-table-wrap">
+          <table class="simple-table" id="ranking-table">
             <thead>
               <tr>
-                <th>Concurso</th>
-                <th>Data</th>
-                <th>Dezenas</th>
-                <th>Soma</th>
-                <th>Pares</th>
-                <th>Ímpares</th>
+                <th>POSIÇÃO</th>
+                <th>ESTRATÉGIA</th>
+                <th>MÉDIA DE ACERTOS</th>
+                <th>TAXA ≥ 3</th>
+                <th>AÇÃO</th>
+              </tr>
+            </thead>
+            <tbody id="ranking-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+    </main>
+
+    <!-- ── ABA 2: MINHAS APOSTAS & CONFERÊNCIA AUTOMÁTICA ── -->
+    <div class="tab-panel" id="tab-my-bets">
+
+      <!-- Resumo Diagnóstico em 1 Linha -->
+      <div class="quick-summary-strip" id="user-profile-summary">
+        <span>Perfil das suas apostas: <strong>Calculando histórico…</strong></span>
+      </div>
+
+      <!-- Tabela de Apostas -->
+      <div class="clean-section" style="margin-top: 14px;">
+        <div class="section-head">
+          <h2 class="section-title">HISTÓRICO DE JOGOS REGISTRADOS</h2>
+          <button class="btn-primary btn-sm" id="btn-open-bet-modal">+ REGISTRAR APOSTA MANUAL</button>
+        </div>
+
+        <div class="table-container">
+          <table class="simple-table" id="bets-table">
+            <thead>
+              <tr>
+                <th>DATA</th>
+                <th>CONCURSO</th>
+                <th>DEZENAS JOGADAS</th>
+                <th>ESTRATÉGIA</th>
+                <th>STATUS / PRÊMIO</th>
+                <th>AÇÕES</th>
+              </tr>
+            </thead>
+            <tbody id="bets-table-body"></tbody>
+          </table>
+        </div>
+
+        <div id="bets-empty-state" class="empty-state" style="display: none;">
+          <h3>NENHUMA APOSTA SALVA</h3>
+          <p>Gere uma aposta na aba <strong>"Gerar Jogo"</strong> e clique em <em>Salvar</em> para acompanhar a
+            conferência automática.</p>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ── ABA 3: VOLANTE OFICIAL & HISTÓRICO ── -->
+    <div class="tab-panel" id="tab-stats">
+
+      <!-- Volante de Frequência 10x6 -->
+      <div class="clean-section">
+        <div class="section-head">
+          <h2 class="section-title">VOLANTE OFICIAL DE FREQUÊNCIA (1 A 60)</h2>
+          <div class="volante-legend">
+            <span class="legend-dot hot"></span> Alta Frequência
+            <span class="legend-dot mid"></span> Média
+            <span class="legend-dot cold"></span> Atrasada
+          </div>
+        </div>
+        <div class="volante-grid" id="freq-grid"></div>
+      </div>
+
+      <!-- Duplas e Trincas Mais Sorteadas -->
+      <div class="split-row" style="margin-top: 14px;">
+        <div class="clean-section split-col">
+          <h3 class="sub-title">TOP PARES MAIS FREQUENTES</h3>
+          <div class="pairs-grid" id="pairs-grid"></div>
+        </div>
+        <div class="clean-section split-col">
+          <h3 class="sub-title">TOP TRIOS MAIS FREQUENTES</h3>
+          <div class="pairs-grid" id="trios-grid"></div>
+        </div>
+      </div>
+
+      <!-- Histórico de Sorteios da Caixa -->
+      <div class="clean-section" style="margin-top: 14px;">
+        <div class="section-head">
+          <h2 class="section-title">HISTÓRICO RECENTE DE SORTEIOS OFICIAIS</h2>
+          <input type="text" id="history-search" placeholder="Buscar concurso..." class="search-input">
+        </div>
+        <div class="table-container">
+          <table class="simple-table" id="history-table">
+            <thead>
+              <tr>
+                <th>CONCURSO</th>
+                <th>DATA</th>
+                <th>DEZENAS</th>
+                <th>SOMA</th>
+                <th>PAR / ÍMPAR</th>
+                <th>SITUAÇÃO</th>
               </tr>
             </thead>
             <tbody id="history-body"></tbody>
           </table>
         </div>
       </div>
-    </div>
 
-    <!-- INSIGHTS TAB -->
-    <div class="tab-panel" id="tab-insights">
-      <div class="insights-grid" id="insights-grid"></div>
+      <!-- Seção Secundária Colapsável (Gráficos Detalhados) -->
+      <details class="clean-accordion" id="detailed-stats-details" style="margin-top: 14px;">
+        <summary>
+          <span>🔍 Ver gráficos detalhados (faixas, paridade e somas móveis)</span>
+        </summary>
+        <div class="accordion-inner">
+          <div class="split-row" style="margin-top: 12px;">
+            <div class="clean-section split-col">
+              <h4 class="sub-title">TOP 20 MAIS QUENTES</h4>
+              <canvas id="chart-hot"></canvas>
+            </div>
+            <div class="clean-section split-col">
+              <h4 class="sub-title">TOP 20 MAIS FRIAS</h4>
+              <canvas id="chart-cold"></canvas>
+            </div>
+          </div>
+          <div class="split-row" style="margin-top: 12px;">
+            <div class="clean-section split-col">
+              <h4 class="sub-title">DISTRIBUIÇÃO POR FAIXA</h4>
+              <canvas id="chart-decades"></canvas>
+            </div>
+            <div class="clean-section split-col">
+              <h4 class="sub-title">DISTRIBUIÇÃO PAR/ÍMPAR</h4>
+              <canvas id="chart-parity"></canvas>
+            </div>
+          </div>
+          <div class="clean-section" style="margin-top: 12px;">
+            <h4 class="sub-title">SOMA POR SORTEIO COM MÉDIA MÓVEL</h4>
+            <canvas id="chart-sum-line"></canvas>
+          </div>
+          <div class="insights-grid" id="insights-grid" style="margin-top: 12px;"></div>
+        </div>
+      </details>
+
     </div>
 
   </div>
 
+  <!-- Modal: Registrar / Editar Aposta -->
+  <div id="bet-modal" class="modal-overlay" style="display: none;">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-title">REGISTRAR VOLANTE</h3>
+        <button class="modal-close-btn" id="btn-close-modal">&times;</button>
+      </div>
+      <form id="bet-form">
+        <input type="hidden" id="bet-id">
+        <div class="form-row">
+          <div class="form-field">
+            <label for="bet-concurso">CONCURSO ALVO *</label>
+            <input type="number" id="bet-concurso" class="input-text" required min="1">
+          </div>
+          <div class="form-field">
+            <label for="bet-date">DATA DO JOGO</label>
+            <input type="date" id="bet-date" class="input-text">
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="bet-strategy">ESTRATÉGIA</label>
+          <select id="bet-strategy" class="input-text">
+            <option value="Manual">✍️ Manual (Palpite Próprio)</option>
+            <option value="Balanceado Estatístico">⚖️ Balanceado Estatístico</option>
+            <option value="Anti-Popular">🛡️ Anti-Popular (Teoria dos Jogos)</option>
+            <option value="Distribuição Histórica">📊 Distribuição Histórica</option>
+            <option value="Quente e Frio">🔥 Quente e Frio</option>
+            <option value="Soma Alvo">📐 Soma Alvo</option>
+            <option value="Pares Frequentes">🔗 Pares Frequentes</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <div class="field-label-split">
+            <label>MARQUE 6 DEZENAS *</label>
+            <span class="counter-badge" id="modal-selected-count">0 / 6</span>
+          </div>
+          <div class="selected-strip" id="modal-numbers-selected">
+            <span class="placeholder-text">Nenhuma dezena marcada</span>
+          </div>
+          <div class="picker-volante-grid" id="modal-number-picker"></div>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" id="btn-cancel-modal">CANCELAR</button>
+          <button type="submit" class="btn-primary" id="btn-save-bet">SALVAR APOSTA</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="app.js"></script>
 </body>
+
 </html>
