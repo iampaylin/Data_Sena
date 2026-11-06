@@ -1,29 +1,22 @@
 <!DOCTYPE html>
 <html lang="pt-BR">
-
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Data Sena — Gerador & Análise Mega-Sena</title>
-  <meta name="description"
-    content="Gerador inteligente e conferência de jogos da Mega-Sena baseado em probabilidade real e backtest da Caixa.">
+  <meta name="description" content="Gerador inteligente e conferência de jogos da Mega-Sena com backtest comparado ao acaso.">
   <link rel="icon" type="image/png" href="favicon.png">
   <link rel="apple-touch-icon" href="favicon.png">
   <link rel="stylesheet" href="style.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link
-    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
-    rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
-
 <body>
 
   <!-- Loading Bar -->
-  <div id="progress-container">
-    <div id="progress-bar"></div>
-  </div>
+  <div id="progress-container"><div id="progress-bar"></div></div>
   <div id="loading-status">Carregando dados da Caixa…</div>
 
   <!-- Toast -->
@@ -65,23 +58,23 @@
     <!-- Navegação Direta (3 Abas Principais) -->
     <nav class="main-tabs">
       <button class="tab-btn active" data-tab="generator">🎯 GERAR JOGO</button>
-      <button class="tab-btn" data-tab="my-bets">📝 MINHAS APOSTAS <span class="tab-badge"
-          id="bets-count-badge">0</span></button>
+      <button class="tab-btn" data-tab="my-bets">📝 MINHAS APOSTAS <span class="tab-badge" id="bets-count-badge">0</span></button>
       <button class="tab-btn" data-tab="stats">📊 VOLANTE & ESTATÍSTICAS</button>
     </nav>
 
     <!-- ── ABA 1: GERADOR INTUITIVO & DIRETO AO PONTO ── -->
     <main class="tab-panel active" id="tab-generator">
-
+      
       <!-- Card Principal de Aposta em Destaque -->
       <div class="focus-hero-card">
-        <div class="card-tag" id="main-strategy-tag">★ ESTRATÉGIA RECOMENDADA (#1 NO BACKTEST)</div>
-
+        <div class="card-tag" id="main-strategy-tag">ESTRATÉGIA SELECIONADA</div>
+        
         <!-- Seletor Rápido de Estratégia -->
         <div class="strategy-selector-bar">
           <label for="strategy-select">Estratégia:</label>
           <select id="strategy-select" class="strategy-dropdown">
-            <option value="balanceado">⚖️ Balanceado Estatístico (Recomendado)</option>
+            <option value="balanceado">⚖️ Balanceado Estatístico</option>
+            <option value="recente">🕒 Foco no recente</option>
             <option value="anti_popular">🛡️ Anti-Popular (Teoria dos Jogos)</option>
             <option value="distribuicao">📊 Distribuição Histórica Caixa</option>
             <option value="quente_frio">🔥 Quente e Frio Controlado</option>
@@ -91,7 +84,7 @@
         </div>
 
         <p class="strategy-explanation" id="strategy-explanation">
-          Combina dezenas quentes e neutras calibradas para paridade 3P/3I e soma P20–P80.
+          Combina dezenas de alta e baixa frequência com paridade equilibrada e soma entre P20 e P80 dos sorteios recentes.
         </p>
 
         <!-- As 6 Dezenas Geradas em Destaque -->
@@ -101,9 +94,10 @@
         <div class="bet-meta-strip">
           <span class="bet-meta-item">Soma: <strong id="bet-sum-val">—</strong></span>
           <span class="bet-meta-item">Paridade: <strong id="bet-parity-val">—</strong></span>
-          <span class="bet-meta-item">Acertos Médios: <strong id="bet-avg-hits-val"
-              style="color:var(--c-loterias);">—</strong></span>
+          <span class="bet-meta-item">Backtest: <strong id="bet-avg-hits-val" style="color:var(--c-loterias);">—</strong></span>
         </div>
+
+        <div id="featured-extra-note" class="note-muted" style="display: none; margin-top: 8px; text-align: center;"></div>
 
         <!-- Ações Principais Grandes e Claras -->
         <div class="featured-actions">
@@ -119,7 +113,7 @@
       <!-- Comparativo / Ranking Rápido de Confiança (Secundário) -->
       <div class="clean-section">
         <div class="section-head">
-          <h2 class="section-title">AUDITORIA E BACKTEST DAS ESTRATÉGIAS</h2>
+          <h2 class="section-title">BACKTEST: ESTRATÉGIAS VS. ACASO</h2>
           <div class="backtest-selector-inline">
             <span>Janela:</span>
             <select id="backtest-n-select" class="select-inline">
@@ -138,12 +132,18 @@
                 <th>POSIÇÃO</th>
                 <th>ESTRATÉGIA</th>
                 <th>MÉDIA DE ACERTOS</th>
+                <th>VS. ACASO</th>
                 <th>TAXA ≥ 3</th>
                 <th>AÇÃO</th>
               </tr>
             </thead>
             <tbody id="ranking-table-body"></tbody>
           </table>
+          <div class="backtest-footer-notes" style="margin-top: 10px; font-size: 11px; color: var(--c-tinta-muted); font-family: var(--font-mono);">
+            <div>Esperado pelo acaso: 0,60 acertos por jogo · ≥3 acertos: ≈ 1,03%</div>
+            <div id="backtest-adjusted-warning" style="display: none; margin-top: 4px; color: var(--c-alerta);"></div>
+          </div>
+          <p class="note-muted" style="margin-top: 10px;">A Mega-Sena é um sorteio aleatório: nenhuma estratégia aumenta a chance de acertar (sena: 1 em 50.063.860). Estas estratégias só definem o formato do seu jogo. Apenas a Anti-Popular tem efeito real: reduz a chance de dividir o prêmio caso você acerte.</p>
         </div>
       </div>
 
@@ -151,7 +151,7 @@
 
     <!-- ── ABA 2: MINHAS APOSTAS & CONFERÊNCIA AUTOMÁTICA ── -->
     <div class="tab-panel" id="tab-my-bets">
-
+      
       <!-- Resumo Diagnóstico em 1 Linha -->
       <div class="quick-summary-strip" id="user-profile-summary">
         <span>Perfil das suas apostas: <strong>Calculando histórico…</strong></span>
@@ -182,8 +182,7 @@
 
         <div id="bets-empty-state" class="empty-state" style="display: none;">
           <h3>NENHUMA APOSTA SALVA</h3>
-          <p>Gere uma aposta na aba <strong>"Gerar Jogo"</strong> e clique em <em>Salvar</em> para acompanhar a
-            conferência automática.</p>
+          <p>Gere uma aposta na aba <strong>"Gerar Jogo"</strong> e clique em <em>Salvar</em> para acompanhar a conferência automática.</p>
         </div>
       </div>
 
@@ -191,15 +190,15 @@
 
     <!-- ── ABA 3: VOLANTE OFICIAL & HISTÓRICO ── -->
     <div class="tab-panel" id="tab-stats">
-
+      
       <!-- Volante de Frequência 10x6 -->
       <div class="clean-section">
         <div class="section-head">
           <h2 class="section-title">VOLANTE OFICIAL DE FREQUÊNCIA (1 A 60)</h2>
           <div class="volante-legend">
-            <span class="legend-dot hot"></span> Alta Frequência
+            <span class="legend-dot hot"></span> Alta frequência
             <span class="legend-dot mid"></span> Média
-            <span class="legend-dot cold"></span> Atrasada
+            <span class="legend-dot cold"></span> Baixa frequência
           </div>
         </div>
         <div class="volante-grid" id="freq-grid"></div>
@@ -246,31 +245,28 @@
           <span>🔍 Ver gráficos detalhados (faixas, paridade e somas móveis)</span>
         </summary>
         <div class="accordion-inner">
-          <div class="split-row" style="margin-top: 12px;">
-            <div class="clean-section split-col">
-              <h4 class="sub-title">TOP 20 MAIS QUENTES</h4>
-              <canvas id="chart-hot"></canvas>
-            </div>
-            <div class="clean-section split-col">
-              <h4 class="sub-title">TOP 20 MAIS FRIAS</h4>
-              <canvas id="chart-cold"></canvas>
-            </div>
+          <div class="clean-section" style="margin-top: 12px;">
+            <h4 class="sub-title">ALGUMA DEZENA FOGE DO ACASO?</h4>
+            <div class="chart-box"><canvas id="chart-freq"></canvas></div>
+            <p class="chart-reading" id="chart-freq-reading"></p>
           </div>
           <div class="split-row" style="margin-top: 12px;">
             <div class="clean-section split-col">
-              <h4 class="sub-title">DISTRIBUIÇÃO POR FAIXA</h4>
-              <canvas id="chart-decades"></canvas>
+              <h4 class="sub-title">OS NÚMEROS SE ESPALHAM PELO VOLANTE?</h4>
+              <div class="chart-box"><canvas id="chart-decades"></canvas></div>
+              <p class="chart-reading" id="chart-decades-reading"></p>
             </div>
             <div class="clean-section split-col">
-              <h4 class="sub-title">DISTRIBUIÇÃO PAR/ÍMPAR</h4>
-              <canvas id="chart-parity"></canvas>
+              <h4 class="sub-title">QUAL COMBINAÇÃO PAR/ÍMPAR É MAIS COMUM?</h4>
+              <div class="chart-box"><canvas id="chart-parity"></canvas></div>
+              <p class="chart-reading" id="chart-parity-reading"></p>
             </div>
           </div>
           <div class="clean-section" style="margin-top: 12px;">
-            <h4 class="sub-title">SOMA POR SORTEIO COM MÉDIA MÓVEL</h4>
-            <canvas id="chart-sum-line"></canvas>
+            <h4 class="sub-title">ONDE COSTUMA CAIR A SOMA?</h4>
+            <div class="chart-box"><canvas id="chart-sum-line"></canvas></div>
+            <p class="chart-reading" id="chart-sum-line-reading"></p>
           </div>
-          <div class="insights-grid" id="insights-grid" style="margin-top: 12px;"></div>
         </div>
       </details>
 
@@ -303,6 +299,7 @@
           <select id="bet-strategy" class="input-text">
             <option value="Manual">✍️ Manual (Palpite Próprio)</option>
             <option value="Balanceado Estatístico">⚖️ Balanceado Estatístico</option>
+            <option value="Foco no recente">🕒 Foco no recente</option>
             <option value="Anti-Popular">🛡️ Anti-Popular (Teoria dos Jogos)</option>
             <option value="Distribuição Histórica">📊 Distribuição Histórica</option>
             <option value="Quente e Frio">🔥 Quente e Frio</option>
@@ -332,5 +329,4 @@
 
   <script src="app.js"></script>
 </body>
-
 </html>

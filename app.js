@@ -4,7 +4,9 @@
    ══════════════════════════════════════════════════════════════════ */
 
 const API_BASE = 'https://loteriascaixa-api.herokuapp.com/api/megasena';
-const TOTAL_TO_LOAD = 200;
+const TOTAL_TO_LOAD = 300;
+const LOOKBACK = 100;
+const HALF_LIFE = 30; // a cada 30 sorteios, o peso cai pela metade
 const BATCH_SIZE = 20;
 const STORAGE_BETS_KEY = 'data_sena_user_bets_v2';
 
@@ -17,12 +19,52 @@ let activeStrategyId = 'balanceado';
 let currentFeaturedNumbers = [];
 let modalSelectedNumbers = new Set();
 let editingBetId = null;
+let currentBacktestId = 0;
+
+// Caches de memoização por chave (concurso do último sorteio do contexto + tamanho do contexto)
+const memoFreqCache = new Map();
+const memoPairsCache = new Map();
+const memoPercentilesCache = new Map();
+const memoRecencyCache = new Map();
 
 // ── Utilitários ──────────────────────────────────────────────────
 
 const $ = (id) => document.getElementById(id);
 const pad = (n) => String(n).padStart(2, '0');
 const fmt = (n) => (n != null ? Number(n).toLocaleString('pt-BR') : '—');
+
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+function hexToRgba(color, alpha = 1) {
+  if (!color) return `rgba(0, 0, 0, ${alpha})`;
+  if (color.startsWith('rgb')) {
+    return color.replace('rgb(', 'rgba(').replace(')', `, ${alpha})`);
+  }
+  let c = color.replace('#', '').trim();
+  if (c.length === 3) {
+    c = c.split('').map((x) => x + x).join('');
+  }
+  const num = parseInt(c, 16);
+  if (isNaN(num)) return color;
+  const r = (num >> 16) & 255;
+  const g = (num >> 8) & 255;
+  const b = num & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+// Combinatória simples C(n, k)
+function comb(n, k) {
+  if (k < 0 || k > n) return 0;
+  if (k === 0 || k === n) return 1;
+  if (k > n / 2) k = n - k;
+  let res = 1;
+  for (let i = 1; i <= k; i++) {
+    res = (res * (n - i + 1)) / i;
+  }
+  return Math.round(res);
+}
 
 function fmtBRL(v) {
   if (v == null) return '—';
@@ -159,7 +201,7 @@ async function loadAllDraws() {
 
     hideLoading();
     computeStats();
-    initApp(latestNorm);
+    await initApp(latestNorm);
     $('app').classList.add('visible');
   } catch (err) {
     console.error(err);
@@ -167,7 +209,7 @@ async function loadAllDraws() {
   }
 }
 
-// ── Estatísticas e Percentis ─────────────────────────────────────
+// ── Estatísticas, Percentis e Memoização ─────────────────────────
 
 function computeStats() {
   frequency = {};
@@ -181,6 +223,12 @@ function computeStats() {
 }
 
 function getFreqSorted(windowDraws = draws) {
+  const lastConcurso = windowDraws.length > 0 ? windowDraws[windowDraws.length - 1].concurso : 0;
+  const key = `${lastConcurso}_${windowDraws.length}`;
+  if (memoFreqCache.has(key)) {
+    return memoFreqCache.get(key);
+  }
+
   const freq = {};
   for (let i = 1; i <= 60; i++) freq[i] = 0;
   windowDraws.forEach((d) => {
@@ -188,25 +236,37 @@ function getFreqSorted(windowDraws = draws) {
       freq[n] = (freq[n] || 0) + 1;
     });
   });
-  return Object.entries(freq)
+  const result = Object.entries(freq)
     .map(([n, c]) => ({ num: Number(n), count: c }))
     .sort((a, b) => b.count - a.count);
+
+  memoFreqCache.set(key, result);
+  return result;
 }
 
 function getPairs(windowDraws = draws) {
+  const lastConcurso = windowDraws.length > 0 ? windowDraws[windowDraws.length - 1].concurso : 0;
+  const key = `${lastConcurso}_${windowDraws.length}`;
+  if (memoPairsCache.has(key)) {
+    return memoPairsCache.get(key);
+  }
+
   const pairs = {};
   windowDraws.forEach((d) => {
     const nums = d.dezenas.slice().sort((a, b) => a - b);
     for (let i = 0; i < nums.length; i++) {
       for (let j = i + 1; j < nums.length; j++) {
-        const key = `${pad(nums[i])}-${pad(nums[j])}`;
-        pairs[key] = (pairs[key] || 0) + 1;
+        const pKey = `${pad(nums[i])}-${pad(nums[j])}`;
+        pairs[pKey] = (pairs[pKey] || 0) + 1;
       }
     }
   });
-  return Object.entries(pairs)
+  const result = Object.entries(pairs)
     .map(([k, c]) => ({ pair: k, count: c }))
     .sort((a, b) => b.count - a.count);
+
+  memoPairsCache.set(key, result);
+  return result;
 }
 
 function getTrios(windowDraws = draws) {
@@ -234,21 +294,43 @@ function getAvgSum(windowDraws = draws) {
 }
 
 function getSumPercentiles(windowDraws = draws) {
+  const lastConcurso = windowDraws.length > 0 ? windowDraws[windowDraws.length - 1].concurso : 0;
+  const key = `${lastConcurso}_${windowDraws.length}`;
+  if (memoPercentilesCache.has(key)) {
+    return memoPercentilesCache.get(key);
+  }
+
   if (!windowDraws.length) return { p20: 155, p80: 215, median: 183 };
   const sums = windowDraws.map((d) => d.dezenas.reduce((a, b) => a + b, 0)).sort((a, b) => a - b);
   const p20Idx = Math.floor(sums.length * 0.20);
   const p80Idx = Math.floor(sums.length * 0.80);
   const medIdx = Math.floor(sums.length * 0.50);
-  return {
+
+  const result = {
     p20: sums[p20Idx] || 155,
     p80: sums[p80Idx] || 215,
     median: sums[medIdx] || 183,
   };
+
+  memoPercentilesCache.set(key, result);
+  return result;
+}
+
+// ── Embaralhamento Fisher-Yates (Sem viés estatístico) ────────────
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const temp = a[i];
+    a[i] = a[j];
+    a[j] = temp;
+  }
+  return a;
 }
 
 function pickRandom(arr, n) {
-  const shuffled = [...arr].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, n);
+  return shuffle(arr).slice(0, n);
 }
 
 // ── Validador de Restrições Matemáticas ───────────────────────────
@@ -290,7 +372,7 @@ function validateStatisticalConstraints(nums, p20, p80) {
   return true;
 }
 
-// ── 6 Geradores Estatísticos Puros ────────────────────────────────
+// ── 6 Geradores Estatísticos Puros + Baseline Aleatório Puro ──────
 
 function gerarBalanceadoEstatistico(ctxDraws = draws) {
   const { p20, p80 } = getSumPercentiles(ctxDraws);
@@ -380,7 +462,7 @@ function gerarPorParesFrequentes(ctxDraws = draws) {
 
   for (let t = 0; t < 300; t++) {
     const selected = new Set();
-    const shuffledPairs = [...topPairs].sort(() => Math.random() - 0.5);
+    const shuffledPairs = shuffle(topPairs);
 
     for (const p of shuffledPairs) {
       if (selected.size >= 6) break;
@@ -417,6 +499,94 @@ function gerarAntiPopular(ctxDraws = draws) {
   return gerarFallback(p20, p80);
 }
 
+// Baseline: 6 dezenas aleatórias de 1 a 60 sem nenhuma restrição estatística
+function gerarAleatorioPuro() {
+  const pool = Array.from({ length: 60 }, (_, i) => i + 1);
+  return pickRandom(pool, 6).sort((a, b) => a - b);
+}
+
+// Amostragem ponderada de dezenas distintas (sem reposição)
+function sampleWeightedWithoutReplacement(weights, count = 6) {
+  const items = [];
+  for (let n = 1; n <= 60; n++) {
+    items.push({ num: n, weight: weights[n] });
+  }
+
+  const selected = [];
+  for (let step = 0; step < count; step++) {
+    let sumW = 0;
+    for (let i = 0; i < items.length; i++) sumW += items[i].weight;
+
+    let r = Math.random() * sumW;
+    let chosenIdx = 0;
+    for (let i = 0; i < items.length; i++) {
+      r -= items[i].weight;
+      if (r <= 0 || i === items.length - 1) {
+        chosenIdx = i;
+        break;
+      }
+    }
+    selected.push(items[chosenIdx].num);
+    items.splice(chosenIdx, 1);
+  }
+  return selected;
+}
+
+// Calcula score por recência e probabilidades da estratégia "Foco no recente"
+function getRecencyProbabilities(ctxDraws = draws) {
+  const lastConcurso = ctxDraws.length > 0 ? ctxDraws[ctxDraws.length - 1].concurso : 0;
+  const key = `${lastConcurso}_${ctxDraws.length}`;
+  if (memoRecencyCache.has(key)) {
+    return memoRecencyCache.get(key);
+  }
+
+  const scores = new Array(61).fill(0);
+  const lastIdx = ctxDraws.length - 1;
+
+  for (let i = 0; i < ctxDraws.length; i++) {
+    const age = lastIdx - i;
+    const weight = Math.pow(0.5, age / HALF_LIFE);
+    const d = ctxDraws[i];
+    if (d && d.dezenas) {
+      for (let j = 0; j < d.dezenas.length; j++) {
+        const n = d.dezenas[j];
+        if (n >= 1 && n <= 60) {
+          scores[n] += weight;
+        }
+      }
+    }
+  }
+
+  let sumScores = 0;
+  for (let n = 1; n <= 60; n++) {
+    sumScores += scores[n];
+  }
+
+  // A mistura de 50% com o uniforme evita overfitting e garante que nenhuma dezena tenha probabilidade zero.
+  const prob = new Array(61).fill(0);
+  for (let n = 1; n <= 60; n++) {
+    const recRatio = sumScores > 0 ? scores[n] / sumScores : 1 / 60;
+    prob[n] = 0.5 * (1 / 60) + 0.5 * recRatio;
+  }
+
+  const result = { prob, scores };
+  memoRecencyCache.set(key, result);
+  return result;
+}
+
+function gerarFocoRecente(ctxDraws = draws) {
+  const { p20, p80 } = getSumPercentiles(ctxDraws);
+  const { prob } = getRecencyProbabilities(ctxDraws);
+
+  for (let t = 0; t < 300; t++) {
+    const candidate = sampleWeightedWithoutReplacement(prob, 6);
+    if (validateStatisticalConstraints(candidate, p20, p80)) {
+      return candidate.sort((a, b) => a - b);
+    }
+  }
+  return gerarFallback(p20, p80);
+}
+
 function gerarFallback(p20, p80) {
   for (let i = 0; i < 400; i++) {
     const nums = pickRandom(Array.from({ length: 60 }, (_, idx) => idx + 1), 6);
@@ -424,18 +594,26 @@ function gerarFallback(p20, p80) {
       return nums.sort((a, b) => a - b);
     }
   }
+  // Valor de fallback técnico de segurança para evitar falha; nunca recomendação de jogo
   return [4, 12, 23, 37, 46, 55];
 }
 
-// ── Lista de Estratégias ─────────────────────────────────────────
+// ── Lista de Estratégias Disponíveis para o Usuário ───────────────
 
 const strategies = [
   {
     id: 'balanceado',
     title: 'Balanceado Estatístico',
     emoji: '⚖️',
-    desc: 'Combina dezenas quentes e neutras calibradas para paridade 3P/3I e soma na faixa mais frequente (P20–P80).',
+    desc: 'Combina dezenas de alta e baixa frequência com paridade equilibrada e soma entre P20 e P80 dos sorteios recentes.',
     gen: gerarBalanceadoEstatistico,
+  },
+  {
+    id: 'recente',
+    title: 'Foco no recente',
+    emoji: '🕒',
+    desc: 'Sorteia dando mais peso às dezenas dos concursos mais recentes (meia-vida de 30 concursos), misturado a 50% de sorteio uniforme. É uma forma de jogo, não uma vantagem estatística.',
+    gen: gerarFocoRecente,
   },
   {
     id: 'anti_popular',
@@ -474,68 +652,160 @@ const strategies = [
   },
 ];
 
-// ── Motor de Backtest ────────────────────────────────────────────
+// ── Motor de Backtest Walk-Forward Assíncrono ────────────────────
 
-function runBacktest(windowN = 50) {
+async function runBacktest(windowN = 50) {
   const cacheKey = `backtest_${windowN}`;
   if (backtestCache[cacheKey]) return backtestCache[cacheKey];
 
-  const sampleDraws = draws.slice(-windowN);
-  const nDraws = sampleDraws.length;
-  if (nDraws === 0) return [];
+  if (!draws || draws.length === 0) return { ranking: [], adjustedWarning: null };
 
-  const SIMULATIONS = 10;
+  const thisRunId = ++currentBacktestId;
 
-  const ranking = strategies.map((s) => {
-    let totalHits = 0;
-    let hit3Plus = 0;
-    const totalSims = nDraws * SIMULATIONS;
+  // Contexto mínimo de 50 sorteios anteriores para cada sorteio de teste
+  const MIN_CONTEXT = 50;
+  let targetStartIdx = draws.length - windowN;
+  let adjustedWarning = null;
 
-    sampleDraws.forEach((d) => {
-      const actualSet = new Set(d.dezenas);
-      for (let sim = 0; sim < SIMULATIONS; sim++) {
-        const generated = s.gen(sampleDraws);
-        let hits = 0;
-        generated.forEach((n) => {
-          if (actualSet.has(n)) hits++;
-        });
-        totalHits += hits;
-        if (hits >= 3) hit3Plus++;
-      }
-    });
+  if (targetStartIdx < MIN_CONTEXT) {
+    targetStartIdx = MIN_CONTEXT;
+    const effectiveN = Math.max(0, draws.length - MIN_CONTEXT);
+    adjustedWarning = `Janela ajustada para ${effectiveN} jogos por falta de histórico anterior`;
+  }
 
-    const avgHits = (totalHits / totalSims).toFixed(2);
-    const hitRate3Pct = Math.round((hit3Plus / totalSims) * 100);
+  const testIndices = [];
+  for (let i = targetStartIdx; i < draws.length; i++) {
+    testIndices.push(i);
+  }
 
-    return {
+  const effectiveN = testIndices.length;
+  if (effectiveN === 0) return { ranking: [], adjustedWarning: null };
+
+  const SIMULATIONS = 30;
+  const totalSims = effectiveN * SIMULATIONS;
+
+  // Candidatos para o backtest: 6 estratégias + baseline "Aleatório puro"
+  const candidates = [
+    ...strategies.map((s) => ({
       strategyId: s.id,
       title: s.title,
       emoji: s.emoji,
       desc: s.desc,
+      gen: s.gen,
+      isBaseline: false,
+      totalHits: 0,
+      hit3Plus: 0,
+    })),
+    {
+      strategyId: 'aleatorio_puro',
+      title: 'Aleatório puro',
+      emoji: '🎲',
+      desc: 'Sorteio aleatório uniforme sem restrições estatísticas (referência do acaso).',
+      gen: () => gerarAleatorioPuro(),
+      isBaseline: true,
+      totalHits: 0,
+      hit3Plus: 0,
+    },
+  ];
+
+  const tbody = $('ranking-table-body');
+  if (tbody) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 18px; font-family: var(--font-mono); color: var(--c-tinta-muted);">Calculando backtest… 0%</td></tr>`;
+  }
+
+  // Executa o walk-forward iterativo em blocos assíncronos
+  for (let tIdx = 0; tIdx < testIndices.length; tIdx++) {
+    if (thisRunId !== currentBacktestId) return null; // Aborta caso usuário selecione outra janela
+
+    const idxT = testIndices[tIdx];
+    const actualSet = new Set(draws[idxT].dezenas);
+
+    // O gerador SÓ recebe sorteios estritamente ANTERIORES a T (sem vazamento)
+    const ctxStart = Math.max(0, idxT - LOOKBACK);
+    const ctxDraws = draws.slice(ctxStart, idxT);
+
+    for (const cand of candidates) {
+      for (let sim = 0; sim < SIMULATIONS; sim++) {
+        const generated = cand.gen(ctxDraws);
+        let hits = 0;
+        for (let i = 0; i < generated.length; i++) {
+          if (actualSet.has(generated[i])) hits++;
+        }
+        cand.totalHits += hits;
+        if (hits >= 3) cand.hit3Plus++;
+      }
+    }
+
+    // Cede o controle da thread periodicamente para manter a interface responsiva
+    if (tIdx % 2 === 0 || tIdx === testIndices.length - 1) {
+      const pct = Math.round(((tIdx + 1) / testIndices.length) * 100);
+      if (tbody && thisRunId === currentBacktestId) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 18px; font-family: var(--font-mono); color: var(--c-tinta-muted);">Calculando backtest… ${pct}%</td></tr>`;
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+  }
+
+  if (thisRunId !== currentBacktestId) return null;
+
+  // Erro padrão teórico para acertos de 6 dezenas na Mega-Sena: se = 0.703 / sqrt(totalSims)
+  const se = 0.703 / Math.sqrt(totalSims);
+
+  const ranking = candidates.map((cand) => {
+    const avgHitsVal = cand.totalHits / totalSims;
+    const avgHits = avgHitsVal.toFixed(2);
+    const hitRate3Pct = ((cand.hit3Plus / totalSims) * 100).toFixed(2);
+    const diffVsChance = avgHitsVal - 0.60;
+    const noiseFlag = Math.abs(diffVsChance) < 2 * se;
+
+    return {
+      strategyId: cand.strategyId,
+      title: cand.title,
+      emoji: cand.emoji,
+      desc: cand.desc,
+      isBaseline: cand.isBaseline,
       avgHits,
       hitRate3Pct,
+      diffVsChance,
+      noiseFlag,
     };
   });
 
+  // Ordenar por avgHits apenas para exibição
   ranking.sort((a, b) => Number(b.avgHits) - Number(a.avgHits));
   ranking.forEach((r, idx) => {
     r.rank = idx + 1;
   });
 
-  backtestCache[cacheKey] = ranking;
-  return ranking;
+  const result = { ranking, adjustedWarning };
+  backtestCache[cacheKey] = result;
+  return result;
 }
 
 // ── Renderização do Gerador Principal Focado ─────────────────────
 
-function renderMainFeaturedGame() {
+function renderMainFeaturedGame(ranking = null) {
   const strategy = strategies.find((s) => s.id === activeStrategyId) || strategies[0];
-  const ranking = runBacktest(50);
-  const rankInfo = ranking.find((r) => r.strategyId === strategy.id) || { rank: 1, avgHits: '3.40' };
+
+  // Recupera dados do backtest se disponíveis no parâmetro ou cache
+  let rankInfo = null;
+  if (ranking && Array.isArray(ranking)) {
+    rankInfo = ranking.find((r) => r.strategyId === strategy.id);
+  } else {
+    const windowSelect = $('backtest-n-select');
+    const currentWindowN = windowSelect ? Number(windowSelect.value) : 50;
+    const cached = backtestCache[`backtest_${currentWindowN}`];
+    if (cached && cached.ranking) {
+      rankInfo = cached.ranking.find((r) => r.strategyId === strategy.id);
+    }
+  }
+
+  // Sem dado de backtest, exibe "—" (sem números inventados)
+  const avgHitsStr = rankInfo ? rankInfo.avgHits : '—';
 
   // Atualiza tags e explicações
   if ($('main-strategy-tag')) {
-    $('main-strategy-tag').textContent = `★ #${rankInfo.rank} NO BACKTEST • MÉDIA DE ${rankInfo.avgHits} ACERTOS`;
+    $('main-strategy-tag').textContent = `ESTRATÉGIA SELECIONADA · BACKTEST: ${avgHitsStr} ACERTOS (ACASO: 0,60)`;
   }
   if ($('strategy-explanation')) {
     $('strategy-explanation').textContent = strategy.desc;
@@ -544,7 +814,7 @@ function renderMainFeaturedGame() {
     $('strategy-select').value = strategy.id;
   }
 
-  // Gera as 6 dezenas
+  // Gera as 6 dezenas da estratégia ativa
   currentFeaturedNumbers = strategy.gen(draws).sort((a, b) => a - b);
 
   // Renderiza as 6 dezenas grandes
@@ -566,30 +836,74 @@ function renderMainFeaturedGame() {
 
   if ($('bet-sum-val')) $('bet-sum-val').textContent = sum;
   if ($('bet-parity-val')) $('bet-parity-val').textContent = `${evens} Pares / ${odds} Ímpares`;
-  if ($('bet-avg-hits-val')) $('bet-avg-hits-val').textContent = `${rankInfo.avgHits} acertos/jogo`;
+  if ($('bet-avg-hits-val')) {
+    $('bet-avg-hits-val').textContent = avgHitsStr !== '—' ? `${avgHitsStr} acertos/jogo` : '—';
+  }
+
+  // Linha informativa para 'recente'
+  const extraNoteEl = $('featured-extra-note');
+  if (extraNoteEl) {
+    if (strategy.id === 'recente') {
+      const { scores } = getRecencyProbabilities(draws);
+      // As 3 dezenas do jogo com maior peso recente
+      const top3 = currentFeaturedNumbers
+        .slice()
+        .sort((a, b) => (scores[b] || 0) - (scores[a] || 0))
+        .slice(0, 3)
+        .sort((a, b) => a - b);
+      extraNoteEl.textContent = `Mais pesadas no recente: ${top3.map(pad).join(', ')}`;
+      extraNoteEl.style.display = 'block';
+    } else {
+      extraNoteEl.textContent = '';
+      extraNoteEl.style.display = 'none';
+    }
+  }
 }
 
-function renderRankingTable(ranking) {
+function renderRankingTable(result) {
   const tbody = $('ranking-table-body');
-  if (!tbody) return;
+  if (!tbody || !result) return;
+
+  const ranking = result.ranking || [];
+  const warningEl = $('backtest-adjusted-warning');
+  if (warningEl) {
+    if (result.adjustedWarning) {
+      warningEl.textContent = result.adjustedWarning;
+      warningEl.style.display = 'block';
+    } else {
+      warningEl.textContent = '';
+      warningEl.style.display = 'none';
+    }
+  }
+
   tbody.innerHTML = '';
 
   ranking.forEach((r) => {
     const tr = document.createElement('tr');
+    const sign = r.diffVsChance >= 0 ? '+' : '';
+    const diffFormatted = `${sign}${r.diffVsChance.toFixed(2).replace('.', ',')}`;
+    const noiseBadge = r.noiseFlag
+      ? ` <span class="status-badge pending">RUÍDO</span>`
+      : '';
+
+    const actionCell = r.isBaseline
+      ? `<span style="color:var(--c-tinta-muted); font-size:12px;">—</span>`
+      : `<button class="btn-primary btn-sm" onclick="selectStrategyDirectly('${r.strategyId}')">USAR</button>`;
+
     tr.innerHTML = `
-      <td class="td-mono" style="font-size:14px;">#0${r.rank}</td>
+      <td class="td-mono" style="font-size:13px;">#${pad(r.rank)}</td>
       <td><strong>${r.emoji} ${r.title}</strong></td>
-      <td class="td-mono" style="color:var(--c-loterias); font-size:14px;">${r.avgHits}</td>
+      <td class="td-mono" style="font-size:13px;">${r.avgHits}</td>
+      <td><span class="td-mono">${diffFormatted}</span>${noiseBadge}</td>
       <td class="td-mono">${r.hitRate3Pct}%</td>
-      <td>
-        <button class="btn-primary btn-sm" onclick="selectStrategyDirectly('${r.strategyId}')">USAR</button>
-      </td>
+      <td>${actionCell}</td>
     `;
     tbody.appendChild(tr);
   });
 }
 
 function selectStrategyDirectly(stratId) {
+  if (stratId === 'aleatorio_puro') return; // Linha de baseline existe apenas para comparação
   activeStrategyId = stratId;
   renderMainFeaturedGame();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -623,37 +937,16 @@ function saveMainBet() {
 function loadSavedBets() {
   try {
     const data = localStorage.getItem(STORAGE_BETS_KEY);
-    if (!data) {
-      const latest = draws[draws.length - 1];
-      if (latest) {
-        const sample1 = {
-          id: 'bet_sample_1',
-          date: fmtDate(latest.data).split('/').reverse().join('-') || getTodayYMD(),
-          concurso: latest.concurso,
-          strategy: 'Balanceado Estatístico',
-          numbers: [
-            latest.dezenas[0],
-            latest.dezenas[1],
-            latest.dezenas[2],
-            latest.dezenas[3],
-            ((latest.dezenas[3] + 8) % 60) + 1,
-            ((latest.dezenas[3] + 14) % 60) + 1,
-          ].sort((a, b) => a - b),
-        };
-        const sample2 = {
-          id: 'bet_sample_2',
-          date: getTodayYMD(),
-          concurso: latest.concurso + 1,
-          strategy: 'Anti-Popular',
-          numbers: [33, 38, 44, 49, 52, 58],
-        };
-        const initial = [sample1, sample2];
-        localStorage.setItem(STORAGE_BETS_KEY, JSON.stringify(initial));
-        return initial;
-      }
-      return [];
+    if (!data) return [];
+    const bets = JSON.parse(data);
+    if (!Array.isArray(bets)) return [];
+
+    // Migração: remover apostas de exemplo anteriores com acertos fictícios
+    const filteredBets = bets.filter((b) => b && b.id !== 'bet_sample_1' && b.id !== 'bet_sample_2');
+    if (filteredBets.length !== bets.length) {
+      localStorage.setItem(STORAGE_BETS_KEY, JSON.stringify(filteredBets));
     }
-    return JSON.parse(data);
+    return filteredBets;
   } catch (e) {
     return [];
   }
@@ -930,112 +1223,352 @@ function renderHistory(filterText = '') {
   });
 }
 
+function applyChartDefaults() {
+  if (typeof Chart === 'undefined') return;
+  const fontMono = cssVar('--font-mono') || 'monospace';
+  const colorMuted = cssVar('--c-tinta-muted');
+  const colorTinta = cssVar('--c-tinta');
+  const colorCard = cssVar('--c-card');
+
+  Chart.defaults.font.family = fontMono;
+  Chart.defaults.font.size = 10;
+  Chart.defaults.color = colorMuted;
+  Chart.defaults.maintainAspectRatio = false;
+  Chart.defaults.responsive = true;
+  Chart.defaults.plugins.legend.display = false;
+  Chart.defaults.plugins.tooltip.backgroundColor = colorTinta;
+  Chart.defaults.plugins.tooltip.titleColor = colorCard;
+  Chart.defaults.plugins.tooltip.bodyColor = colorCard;
+  Chart.defaults.plugins.tooltip.cornerRadius = 2;
+  Chart.defaults.plugins.tooltip.padding = 6;
+}
+
 function renderDetailedCharts() {
-  const sorted = getFreqSorted();
-  const hot20 = sorted.slice(0, 20);
-  const cold20 = sorted.slice(-20).reverse();
+  const detailsEl = $('detailed-stats-details');
+  if (detailsEl && !detailsEl.open) return;
+  if (!draws || draws.length === 0) return;
+  if (typeof Chart === 'undefined') return;
 
-  const chartOpts = (data, color) => ({
-    type: 'bar',
-    data: {
-      labels: data.map((d) => pad(d.num)),
-      datasets: [{ data: data.map((d) => d.count), backgroundColor: color, borderRadius: 2, maxBarThickness: 24 }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: true,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { beginAtZero: true, grid: { color: '#D8DCD4' }, ticks: { font: { family: 'monospace', size: 10 } } },
-        x: { grid: { display: false }, ticks: { font: { family: 'monospace', size: 10 } } },
-      },
-    },
-  });
+  applyChartDefaults();
 
-  if (chartInstances.hot) chartInstances.hot.destroy();
-  if (chartInstances.cold) chartInstances.cold.destroy();
-  chartInstances.hot = new Chart($('chart-hot'), chartOpts(hot20, '#0D6938'));
-  chartInstances.cold = new Chart($('chart-cold'), chartOpts(cold20, '#B91C1C'));
+  const colorLoterias = cssVar('--c-loterias');
+  const colorCaneta = cssVar('--c-caneta');
+  const colorBorda = cssVar('--c-borda');
+  const colorTintaMuted = cssVar('--c-tinta-muted');
+  const fontMono = cssVar('--font-mono') || 'monospace';
 
-  // Décadas
-  const ranges = ['01–10', '11–20', '21–30', '31–40', '41–50', '51–60'];
-  const rangeCounts = [0, 0, 0, 0, 0, 0];
-  draws.forEach((d) => {
-    d.dezenas.forEach((n) => {
-      if (n <= 10) rangeCounts[0]++;
-      else if (n <= 20) rangeCounts[1]++;
-      else if (n <= 30) rangeCounts[2]++;
-      else if (n <= 40) rangeCounts[3]++;
-      else if (n <= 50) rangeCounts[4]++;
-      else rangeCounts[5]++;
+  // Destrói instâncias anteriores antes de recriar
+  if (chartInstances.freq) { chartInstances.freq.destroy(); delete chartInstances.freq; }
+  if (chartInstances.decades) { chartInstances.decades.destroy(); delete chartInstances.decades; }
+  if (chartInstances.parity) { chartInstances.parity.destroy(); delete chartInstances.parity; }
+  if (chartInstances.sumLine) { chartInstances.sumLine.destroy(); delete chartInstances.sumLine; }
+
+  const totalSorteios = draws.length;
+
+  // ── GRÁFICO 1: "ALGUMA DEZENA FOGE DO ACASO?" (id chart-freq) ──
+  const freqCanvas = $('chart-freq');
+  if (freqCanvas) {
+    const expected = (totalSorteios * 6) / 60;
+    const sigma = Math.sqrt(totalSorteios * 0.1 * 0.9);
+    const upper2Sigma = expected + 2 * sigma;
+    const lower2Sigma = expected - 2 * sigma;
+
+    const numCounts = new Array(61).fill(0);
+    draws.forEach((d) => {
+      d.dezenas.forEach((n) => {
+        numCounts[n]++;
+      });
     });
-  });
 
-  if (chartInstances.decades) chartInstances.decades.destroy();
-  chartInstances.decades = new Chart($('chart-decades'), {
-    type: 'bar',
-    data: { labels: ranges, datasets: [{ data: rangeCounts, backgroundColor: '#1B4D89', borderRadius: 2 }] },
-    options: {
-      indexAxis: 'y',
-      responsive: true,
-      plugins: { legend: { display: false } },
-      scales: {
-        x: { beginAtZero: true, grid: { color: '#D8DCD4' }, ticks: { font: { family: 'monospace', size: 10 } } },
-        y: { grid: { display: false }, ticks: { font: { family: 'monospace', size: 10 } } },
+    const labels = [];
+    const dataValues = [];
+    const barColors = [];
+    let outsideCount = 0;
+
+    for (let i = 1; i <= 60; i++) {
+      labels.push(pad(i));
+      const cnt = numCounts[i];
+      dataValues.push(cnt);
+      if (cnt > upper2Sigma) {
+        barColors.push(colorLoterias);
+        outsideCount++;
+      } else if (cnt < lower2Sigma) {
+        barColors.push(colorCaneta);
+        outsideCount++;
+      } else {
+        barColors.push(colorBorda);
+      }
+    }
+
+    chartInstances.freq = new Chart(freqCanvas, {
+      data: {
+        labels,
+        datasets: [
+          {
+            type: 'line',
+            label: 'Esperado pelo acaso',
+            data: new Array(60).fill(expected),
+            borderColor: colorTintaMuted,
+            borderDash: [4, 4],
+            borderWidth: 1.5,
+            pointRadius: 0,
+          },
+          {
+            type: 'bar',
+            label: 'Frequência observada',
+            data: dataValues,
+            backgroundColor: barColors,
+            borderRadius: 2,
+          },
+        ],
       },
-    },
-  });
-
-  // Paridade
-  const oddCounts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
-  draws.forEach((d) => {
-    oddCounts[d.dezenas.filter((n) => n % 2 !== 0).length]++;
-  });
-
-  if (chartInstances.parity) chartInstances.parity.destroy();
-  chartInstances.parity = new Chart($('chart-parity'), {
-    type: 'bar',
-    data: {
-      labels: Object.keys(oddCounts).map((k) => `${k}Í / ${6 - k}P`),
-      datasets: [{ data: Object.values(oddCounts), backgroundColor: '#0D6938', borderRadius: 2 }],
-    },
-    options: {
-      responsive: true,
-      plugins: { legend: { display: false } },
-      scales: {
-        y: { beginAtZero: true, grid: { color: '#D8DCD4' }, ticks: { font: { family: 'monospace', size: 10 } } },
-        x: { grid: { display: false }, ticks: { font: { family: 'monospace', size: 10 } } },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 20, font: { family: fontMono, size: 9 } },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: colorBorda },
+            ticks: { font: { family: fontMono, size: 10 } },
+          },
+        },
       },
-    },
-  });
+    });
 
-  // Linha de Soma Total
-  const sums = draws.map((d) => d.dezenas.reduce((a, b) => a + b, 0));
-  const rollingAvg = sums.map((_, i) => {
-    const start = Math.max(0, i - 9);
-    const window = sums.slice(start, i + 1);
-    return Math.round(window.reduce((a, b) => a + b, 0) / window.length);
-  });
+    if ($('chart-freq-reading')) {
+      $('chart-freq-reading').textContent = `${outsideCount} de 60 dezenas ficam fora de ±2σ. Pelo acaso, esperam-se cerca de 3.`;
+    }
+  }
 
-  if (chartInstances.sumLine) chartInstances.sumLine.destroy();
-  chartInstances.sumLine = new Chart($('chart-sum-line'), {
-    type: 'line',
-    data: {
-      labels: draws.map((d) => d.concurso),
-      datasets: [
-        { label: 'Soma do Sorteio', data: sums, borderColor: '#1B4D89', pointRadius: 0, borderWidth: 1.2 },
-        { label: 'Média Móvel (10)', data: rollingAvg, borderColor: '#D97706', pointRadius: 0, borderWidth: 2 },
-      ],
-    },
-    options: {
-      responsive: true,
-      plugins: { legend: { position: 'top', labels: { font: { family: 'monospace', size: 11 } } } },
-      scales: {
-        y: { grid: { color: '#D8DCD4' }, ticks: { font: { family: 'monospace', size: 10 } } },
-        x: { grid: { display: false }, ticks: { maxTicksLimit: 12, font: { family: 'monospace', size: 9 } } },
+  // ── GRÁFICO 2: "OS NÚMEROS SE ESPALHAM PELO VOLANTE?" (id chart-decades) ──
+  const decadesCanvas = $('chart-decades');
+  if (decadesCanvas) {
+    const ranges = ['01–10', '11–20', '21–30', '31–40', '41–50', '51–60'];
+    const rangeCounts = [0, 0, 0, 0, 0, 0];
+    draws.forEach((d) => {
+      d.dezenas.forEach((n) => {
+        if (n <= 10) rangeCounts[0]++;
+        else if (n <= 20) rangeCounts[1]++;
+        else if (n <= 30) rangeCounts[2]++;
+        else if (n <= 40) rangeCounts[3]++;
+        else if (n <= 50) rangeCounts[4]++;
+        else rangeCounts[5]++;
+      });
+    });
+
+    const expectedDecade = totalSorteios;
+
+    chartInstances.decades = new Chart(decadesCanvas, {
+      type: 'bar',
+      data: {
+        labels: ranges,
+        datasets: [
+          {
+            type: 'line',
+            label: 'Esperado pelo acaso',
+            data: new Array(6).fill(expectedDecade),
+            borderColor: colorTintaMuted,
+            borderDash: [4, 4],
+            borderWidth: 1.5,
+            pointRadius: 0,
+          },
+          {
+            type: 'bar',
+            label: 'Ocorrências na faixa',
+            data: rangeCounts,
+            backgroundColor: colorBorda,
+            borderRadius: 2,
+          },
+        ],
       },
-    },
-  });
+      options: {
+        indexAxis: 'y',
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            beginAtZero: true,
+            grid: { color: colorBorda },
+            ticks: { font: { family: fontMono, size: 10 } },
+          },
+          y: {
+            grid: { display: false },
+            ticks: { font: { family: fontMono, size: 10 } },
+          },
+        },
+      },
+    });
+
+    let maxDiffPct = 0;
+    rangeCounts.forEach((c) => {
+      const diffPct = Math.abs((c - expectedDecade) / expectedDecade) * 100;
+      if (diffPct > maxDiffPct) maxDiffPct = diffPct;
+    });
+
+    if ($('chart-decades-reading')) {
+      const reading = maxDiffPct < 10
+        ? 'Nenhuma faixa foge muito do esperado.'
+        : `Maior diferença em relação ao esperado: ${maxDiffPct.toFixed(1).replace('.', ',')}%.`;
+      $('chart-decades-reading').textContent = reading;
+    }
+  }
+
+  // ── GRÁFICO 3: "QUAL COMBINAÇÃO PAR/ÍMPAR É MAIS COMUM?" (id chart-parity) ──
+  const parityCanvas = $('chart-parity');
+  if (parityCanvas) {
+    const pairCounts = [0, 0, 0, 0, 0, 0, 0];
+    draws.forEach((d) => {
+      const evens = d.dezenas.filter((n) => n % 2 === 0).length;
+      pairCounts[evens]++;
+    });
+
+    const labelsParity = ['0P / 6Í', '1P / 5Í', '2P / 4Í', '3P / 3Í', '4P / 2Í', '5P / 1Í', '6P / 0Í'];
+    const observedPct = pairCounts.map((c) => (c / totalSorteios) * 100);
+
+    const totalComb = comb(60, 6);
+    const theoreticalPct = [];
+    for (let k = 0; k <= 6; k++) {
+      const p = (comb(30, k) * comb(30, 6 - k)) / totalComb;
+      theoreticalPct.push(p * 100);
+    }
+
+    const maxObsVal = Math.max(...observedPct);
+    const parityColors = observedPct.map((val) => (val === maxObsVal ? colorLoterias : colorBorda));
+
+    chartInstances.parity = new Chart(parityCanvas, {
+      data: {
+        labels: labelsParity,
+        datasets: [
+          {
+            type: 'line',
+            label: 'Esperado teórico (%)',
+            data: theoreticalPct.map((p) => Number(p.toFixed(2))),
+            borderColor: colorTintaMuted,
+            borderDash: [4, 4],
+            borderWidth: 1.5,
+            pointRadius: 3,
+            pointBackgroundColor: colorTintaMuted,
+          },
+          {
+            type: 'bar',
+            label: 'Observado nos sorteios (%)',
+            data: observedPct.map((p) => Number(p.toFixed(2))),
+            backgroundColor: parityColors,
+            borderRadius: 2,
+          },
+        ],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { font: { family: fontMono, size: 10 } },
+          },
+          y: {
+            beginAtZero: true,
+            grid: { color: colorBorda },
+            ticks: { font: { family: fontMono, size: 10 }, callback: (v) => `${v}%` },
+          },
+        },
+      },
+    });
+
+    if ($('chart-parity-reading')) {
+      const obs3 = observedPct[3].toFixed(1).replace('.', ',');
+      const exp3 = theoreticalPct[3].toFixed(1).replace('.', ',');
+      $('chart-parity-reading').textContent = `3 pares e 3 ímpares é a mais comum (${obs3}% vs ${exp3}% esperado).`;
+    }
+  }
+
+  // ── GRÁFICO 4: "ONDE COSTUMA CAIR A SOMA?" (id chart-sum-line) ──
+  const sumCanvas = $('chart-sum-line');
+  if (sumCanvas) {
+    const sums = draws.map((d) => d.dezenas.reduce((a, b) => a + b, 0));
+    const { p20, p80 } = getSumPercentiles(draws);
+
+    const rollingAvg = sums.map((_, i) => {
+      const start = Math.max(0, i - 9);
+      const window = sums.slice(start, i + 1);
+      return Math.round(window.reduce((a, b) => a + b, 0) / window.length);
+    });
+
+    const meanSum = Math.round(sums.reduce((a, b) => a + b, 0) / sums.length);
+    const bgShaded = hexToRgba(colorLoterias, 0.12);
+
+    chartInstances.sumLine = new Chart(sumCanvas, {
+      type: 'line',
+      data: {
+        labels: draws.map((d) => d.concurso),
+        datasets: [
+          {
+            label: 'Soma do concurso',
+            data: sums,
+            borderColor: colorBorda,
+            borderWidth: 1,
+            pointRadius: 0,
+            fill: false,
+          },
+          {
+            label: '',
+            data: new Array(draws.length).fill(p80),
+            borderColor: 'transparent',
+            pointRadius: 0,
+            fill: false,
+          },
+          {
+            label: 'Faixa P20–P80',
+            data: new Array(draws.length).fill(p20),
+            borderColor: 'transparent',
+            pointRadius: 0,
+            fill: '-1',
+            backgroundColor: bgShaded,
+          },
+          {
+            label: 'Média Móvel (10)',
+            data: rollingAvg,
+            borderColor: colorCaneta,
+            borderWidth: 2,
+            pointRadius: 0,
+            fill: false,
+          },
+        ],
+      },
+      options: {
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            display: true,
+            position: 'top',
+            labels: {
+              filter: (item) => item.text !== '',
+              font: { family: fontMono, size: 10 },
+              color: colorTintaMuted,
+            },
+          },
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { maxTicksLimit: 12, font: { family: fontMono, size: 9 } },
+          },
+          y: {
+            grid: { color: colorBorda },
+            ticks: { font: { family: fontMono, size: 10 } },
+          },
+        },
+      },
+    });
+
+    if ($('chart-sum-line-reading')) {
+      $('chart-sum-line-reading').textContent = `60% das somas caem entre P20 e P80 (${p20} a ${p80}). Média: ${meanSum}.`;
+    }
+  }
 }
 
 // ── Header & Inicialização ───────────────────────────────────────
@@ -1076,9 +1609,10 @@ function switchTab(tabId) {
   if (tab) {
     tab.classList.add('active');
     if (tabId === 'stats') {
-      setTimeout(() => {
-        Object.values(chartInstances).forEach((c) => c.resize && c.resize());
-      }, 50);
+      const detailsEl = $('detailed-stats-details');
+      if (detailsEl && detailsEl.open) {
+        setTimeout(() => renderDetailedCharts(), 20);
+      }
     }
   }
 }
@@ -1088,7 +1622,7 @@ function setupListeners() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  $('btn-generate-main').onclick = renderMainFeaturedGame;
+  $('btn-generate-main').onclick = () => renderMainFeaturedGame();
   $('btn-save-main').onclick = saveMainBet;
 
   $('strategy-select').addEventListener('change', (e) => {
@@ -1096,26 +1630,36 @@ function setupListeners() {
     renderMainFeaturedGame();
   });
 
-  $('backtest-n-select').addEventListener('change', (e) => {
+  $('backtest-n-select').addEventListener('change', async (e) => {
     const n = Number(e.target.value);
-    const ranking = runBacktest(n);
-    renderRankingTable(ranking);
-    renderMainFeaturedGame();
+    const result = await runBacktest(n);
+    if (result) {
+      renderRankingTable(result);
+      renderMainFeaturedGame(result.ranking);
+    }
   });
 
   $('history-search').addEventListener('input', (e) => {
     renderHistory(e.target.value);
   });
+
+  const detailsEl = $('detailed-stats-details');
+  if (detailsEl) {
+    detailsEl.addEventListener('toggle', () => {
+      if (detailsEl.open) {
+        setTimeout(() => renderDetailedCharts(), 20);
+      }
+    });
+  }
 }
 
-function initApp(latest) {
+async function initApp(latest) {
   renderHeader(latest);
   setupListeners();
 
-  const ranking = runBacktest(50);
-  activeStrategyId = ranking[0].strategyId;
-  renderMainFeaturedGame();
-  renderRankingTable(ranking);
+  // Padrão fixo 'balanceado', sem escolher ranking[0]
+  activeStrategyId = 'balanceado';
+  renderMainFeaturedGame(null);
 
   initBetModal();
   renderMyBets();
@@ -1124,6 +1668,13 @@ function initApp(latest) {
   renderPairs();
   renderDetailedCharts();
   renderHistory();
+
+  // Executa o backtest assíncrono para a janela padrão (50)
+  const result = await runBacktest(50);
+  if (result) {
+    renderRankingTable(result);
+    renderMainFeaturedGame(result.ranking);
+  }
 }
 
 // ── Boot ─────────────────────────────────────────────────────────

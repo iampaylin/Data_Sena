@@ -525,6 +525,14 @@ body {
 .status-badge.quadra { background: var(--c-caneta-soft); color: var(--c-caneta); }
 .status-badge.pending { background: var(--c-papel); color: var(--c-tinta-muted); }
 
+/* ── Notas Informativas Técnicas ── */
+.note-muted {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--c-tinta-muted);
+  line-height: 1.45;
+}
+
 /* ── Botões Utilitários ── */
 .btn-primary {
   background: var(--c-loterias);
@@ -597,7 +605,7 @@ body {
 
 .volante-bar.hot, .legend-dot.hot { background: var(--c-loterias); }
 .volante-bar.mid, .legend-dot.mid { background: var(--c-tinta-muted); }
-.volante-bar.cold, .legend-dot.cold { background: var(--c-alerta); }
+.volante-bar.cold, .legend-dot.cold { background: var(--c-caneta); }
 
 .volante-legend {
   display: flex;
@@ -769,6 +777,21 @@ body {
 .picker-cell.selected { background: var(--c-caneta); color: #fff; border-color: var(--c-caneta); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; border-top: 1px solid var(--c-borda); padding-top: 12px; }
 
+/* ── Gráficos Detalhados ── */
+.chart-box {
+  position: relative;
+  width: 100%;
+  height: 220px;
+}
+
+.chart-reading {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--c-tinta-muted);
+  margin-top: 8px;
+  line-height: 1.45;
+}
+
 /* ── Mobile ── */
 @media (max-width: 640px) {
   .app-header { flex-direction: column; align-items: flex-start; }
@@ -777,4 +800,5 @@ body {
   .big-ball { width: 44px; height: 44px; font-size: 18px; }
   .form-row { grid-template-columns: 1fr; }
   .featured-actions button { width: 100%; }
+  .chart-box { height: 200px; }
 }
